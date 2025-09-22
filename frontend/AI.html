@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Resume Eligibility Checker</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div>
+        <h1>Resume Eligibility Checker</h1>
+        <p class="lead">Upload a resume and check eligibility (based on CGPA ≥ 6.0).</p>
+      </div>
+      <div style="text-align:right">
+        <button id="logoutBtn" class="btn">Logout</button>
+      </div>
+    </header>
+
+    <div id="uploader" class="uploader" tabindex="0">
+      <div class="icon">CV</div>
+      <div class="info">
+        <div><strong>Click to upload or drag & drop</strong></div>
+        <small>Supported: PDF, DOCX, TXT • CGPA detection auto</small>
+        <div id="fileMeta"></div>
+      </div>
+      <div>
+        <button class="btn" id="chooseBtn" type="button">Choose</button>
+        <input id="fileInput" type="file" accept=".pdf,.docx,.txt" hidden />
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Summary</h3>
+        <div id="summary" class="hint">Upload a resume to see summary.</div>
+      </div>
+      <div class="card">
+        <h3>Eligibility Check</h3>
+        <div id="results" class="hint">Upload a resume to see eligibility results.</div>
+      </div>
+    </div>
+
+    <details>
+      <summary>Show extracted text (debug)</summary>
+      <pre id="extracted">(no text extracted)</pre>
+    </details>
+
+    <footer>
+      <div id="status"><span id="spinner" class="spinner" style="display:none"></span><span id="statusMsg"></span></div>
+    </footer>
+  </div>
+
+  <script>
+    const token = localStorage.getItem('token');
+    if (!token) window.location.href = '/';
+
+    document.getElementById('logoutBtn').addEventListener('click', () => {
+      fetch('http://localhost:3000/api/logout', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` }
+      }).then(() => {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        window.location.href = '/';
+      });
+    });
+
+    const uploader = document.getElementById('uploader');
+    const chooseBtn = document.getElementById('chooseBtn');
+    const fileInput = document.getElementById('fileInput');
+    const fileMeta = document.getElementById('fileMeta');
+    const summaryEl = document.getElementById('summary');
+    const resultsEl = document.getElementById('results');
+    const extractedEl = document.getElementById('extracted');
+    const statusMsg = document.getElementById('statusMsg');
+    const spinner = document.getElementById('spinner');
+
+    function showStatus(text, busy=false){
+      statusMsg.textContent = text;
+      spinner.style.display = busy ? 'inline-block' : 'none';
+    }
+
+    function renderResults(lines){
+      resultsEl.innerHTML = '';
+      for (const ln of lines) {
+        const div = document.createElement('div');
+        div.textContent = ln;
+        if (ln.includes('❌')) div.style.color = 'red';
+        if (ln.includes('✅')) div.style.color = 'green';
+        resultsEl.appendChild(div);
+      }
+    }
+
+    async function handleFile(file){
+      showStatus('Processing...', true);
+      fileMeta.textContent = '';
+      summaryEl.textContent = 'Parsing...';
+      renderResults(['Parsing resume...']);
+      extractedEl.textContent = '(no text extracted)';
+
+      try {
+        fileMeta.textContent = `${file.name} • ${Math.round(file.size/1024)} KB`;
+        const formData = new FormData();
+        formData.append('resume', file);
+
+        const response = await fetch('http://localhost:3000/api/process-resume', {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${token}` },
+          body: formData
+        });
+
+        const data = await response.json();
+        if (response.ok) {
+          extractedEl.textContent = data.extractedText || '(no text)';
+          summaryEl.textContent = data.summary || '(no summary)';
+          renderResults(data.eligibilityResults || ['No eligibility results']);
+          showStatus('Done');
+        } else {
+          throw new Error(data.message || 'Error processing resume');
+        }
+      } catch (err) {
+        renderResults([`Error: ${err.message}`]);
+        summaryEl.textContent = '(failed to parse resume)';
+        extractedEl.textContent = '(error)';
+        showStatus('Error');
+      }
+    }
+
+    // Event listeners
+    chooseBtn.addEventListener('click', () => fileInput.click());
+    uploader.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', e => { if (e.target.files[0]) handleFile(e.target.files[0]); });
+    uploader.addEventListener('dragover', e => { e.preventDefault(); uploader.classList.add('drag'); });
+    uploader.addEventListener('dragleave', () => uploader.classList.remove('drag'));
+    uploader.addEventListener('drop', e => {
+      e.preventDefault();
+      uploader.classList.remove('drag');
+      if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+    });
+  </script>
+</body>
+</html>
